@@ -52,7 +52,8 @@ body[data-v=write] #write,body[data-v=scenes] #scenes,body[data-v=paper] #paper{
 .b textarea{border:0;padding:0;background:none;resize:none;overflow:hidden;outline:0;field-sizing:content;border-radius:0}
 .b.s p,.b.s textarea{padding-left:1em;text-indent:-1em}
 .b.t p,.b.t textarea{padding-left:3em}
-.b.h{font-weight:700;margin-top:16px;display:flex;border-top:1px solid var(--line);padding-top:12px}
+.b.h{font-weight:700;display:flex}
+#list .b.h:not(:first-child){margin-top:calc(1.75em + 6px)}#list .b:has(>:is(p:empty,textarea:placeholder-shown))+.b.h{margin-top:0}
 .b.h::before{content:"◯";flex:none}
 .b p:empty::before{content:"\200b"}
 .b.h p:empty::before{content:"場所（時間）";color:var(--sub);font-weight:400}
@@ -70,7 +71,7 @@ body[data-v=write] #write,body[data-v=scenes] #scenes,body[data-v=paper] #paper{
 body:has(#tool) #pill,#pill:not(.on){visibility:hidden}
 #guide{margin:26px 0 0;padding:14px;background:var(--soft);border-radius:8px}
 #guide h2{font:700 15px/1.5 "BIZ UDPGothic",sans-serif;margin:0 0 8px}
-#guide .b{cursor:default}#guide .b.h{border:0;margin:0;padding:3px 2px}
+#guide .b{cursor:default}
 #guide ul{font:14px/1.7 "BIZ UDPGothic",sans-serif;margin:12px 0 0;padding-left:1.3em}
 #more{margin-top:16px;width:100%;color:var(--sub);border-style:dashed}
 </style>
@@ -162,7 +163,6 @@ input[type=checkbox]{flex:none;width:22px;height:22px;accent-color:var(--acc)}
 <label class="f"><input type="checkbox" id="oHead">コピーにも題名と人物を入れる</label>
 <h3>原稿の形</h3>
 <div class="row"><label class="f"><input type="number" id="oN" min="10" max="60" inputmode="numeric">字</label><label class="f"><input type="number" id="oL" min="5" max="60" inputmode="numeric">行</label><label class="f"><select id="oV" aria-label="文字の向き"><option value="1">縦書き</option><option value="0">横書き</option></select></label></div>
-<label class="f"><input type="checkbox" id="oGap">柱の前を1行あける</label>
 <div class="col" style="margin-top:12px"><button data-close>閉じる</button></div></dialog>
 <dialog id="dPpl" aria-label="人物表"><div class="top"><h2>人物表</h2><button data-close>閉じる</button></div><div id="plist"></div><div id="pnew"></div><button class="main" id="bAddP" style="width:100%;margin-top:12px">人物を足す</button></dialog>
 <div id="toast" role="status" hidden></div>
@@ -172,7 +172,7 @@ input[type=checkbox]{flex:none;width:22px;height:22px;accent-color:var(--acc)}
 const $=i=>document.getElementById(i), esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}}};
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const OPT={n:20,l:20,v:1,gap:0,head:0,cov:1};
+const OPT={n:20,l:20,v:1,head:0,cov:1};
 const LABEL={h:'柱',s:'セリフ',t:'ト書き'}, HINT={h:'場所（時間）',s:'名前（改行で「」）',t:'ト書き'};
 
 /* ---------- 原稿データ ---------- */
@@ -190,8 +190,10 @@ const full=p=>p.name+(p.age?`（${p.age}）`:'');
 const speaker=t=>{const m=/^([^「\s　]{1,14})「/.exec(t);return m?m[1].replace(/[（(].*$/,''):''};
 
 /* ---------- 行組み ---------- */
+// 行頭・行末に置かない文字。同じ一覧をdocxのsettings.xmlにも書き、Wordと折り返しをそろえる
 const cw=c=>/[\x20-\x7e\uff61-\uff9f]/.test(c)?.5:1;
-const NOHEAD='。、，．」』）】〕〉》！？!?)ー…―々ぁぃぅぇぉっゃゅょァィゥェォッャュョ・：；', HANG='。、，．', NOTAIL='「『（【〔〈《(';
+const NOHEAD='。、，．」』）】〕〉》！？!?)ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ・：；', HANG='。、，．', NOTAIL='「『（【〔〈《(';
+const JOIN=(a,b)=>(a==b&&'…―'.includes(a))||(/[0-9A-Za-z]/.test(a)&&/[0-9A-Za-z]/.test(b)); // …… ―― 2026 は途中で切らない
 function wrap(k,text,N){
   const c=[...(k=='h'?'◯':'')+text], ind=k=='t'?3:k=='n'?0:1, out=[]; let i=0,first=true;
   if(!c.length)return[{ind:0,t:''}];
@@ -200,16 +202,18 @@ function wrap(k,text,N){
     while(j<c.length&&w+cw(c[j])<=N){w+=cw(c[j]);j++}
     if(j==i)j++;
     if(j<c.length){
-      if(HANG.includes(c[j]))j++;
-      else{let e=j;while(e>i+1&&(NOHEAD.includes(c[e])||NOTAIL.includes(c[e-1])))e--;if(e>i+1)j=e}
+      if(HANG.includes(c[j])&&!(j+1<c.length&&NOHEAD.includes(c[j+1])))j++;
+      else{let e=j;while(e>i+1&&(NOHEAD.includes(c[e])||NOTAIL.includes(c[e-1])||JOIN(c[e-1],c[e])))e--;if(e>i+1)j=e}
     }
     out.push({ind:id,t:c.slice(i,j).join('')});i=j;first=false;
   }
   return out;
 }
+// 柱の前は必ず1行あける（先頭の柱と、すでに空行がある所は除く）
+const gapAt=(a,i)=>i>0&&a[i].k=='h'&&a[i-1].t!=='';
 function layout(){
   const o=cur.opt, lines=[];
-  bs.forEach((b,i)=>{if(b.k=='h'&&o.gap&&lines.length)lines.push({ind:0,t:'',i,k:'t'});b.line=lines.length;if(b.wt!==b.t||b.wk!=b.k||b.wn!=o.n){b.wl=wrap(b.k,b.t,o.n);b.wt=b.t;b.wk=b.k;b.wn=o.n}for(const l of b.wl)lines.push({...l,i,k:b.k})});
+  bs.forEach((b,i)=>{if(gapAt(bs,i))lines.push({ind:0,t:'',i,k:'t'});b.line=lines.length;if(b.wt!==b.t||b.wk!=b.k||b.wn!=o.n){b.wl=wrap(b.k,b.t,o.n);b.wt=b.t;b.wk=b.k;b.wn=o.n}for(const l of b.wl)lines.push({...l,i,k:b.k})});
   while(lines.length&&!lines.at(-1).t)lines.pop();
   return lines;
 }
@@ -435,7 +439,7 @@ function parse(txt){
 /* ---------- 書き出し ---------- */
 function items(head=cur.opt.head){const o=[],b=bs.slice();while(b.length&&!b.at(-1).t)b.pop();
   if(head){o.push({k:'n',t:'「'+(cur.title||'無題')+'」'},{k:'n',t:''});const c=people(cur.cast).map(p=>full(p)+(p.desc?'　'+p.desc:''));if(c.length)o.push({k:'n',t:'　　　人物'},...c.map(t=>({k:'n',t})),{k:'n',t:''})}
-  b.forEach((x,i)=>{if(x.k=='h'&&cur.opt.gap&&i)o.push({k:'n',t:''});o.push({k:x.k,t:(x.k=='h'?'◯':'')+x.t})});return o}
+  b.forEach((x,i)=>{if(gapAt(b,i))o.push({k:'n',t:''});o.push({k:x.k,t:(x.k=='h'?'◯':'')+x.t})});return o}
 function plain(){return items().flatMap(x=>x.k=='n'?[x.t]:wrap(x.k=='h'?'s':x.k,x.t,cur.opt.n).map(l=>'　'.repeat(l.ind)+l.t)).join('\r\n')}
 function html(){const base="margin:0;font-size:10.5pt;font-family:'ＭＳ 明朝','MS Mincho',serif;",st={n:'',h:'margin-left:10.5pt;text-indent:-10.5pt;mso-char-indent-count:-1.0;',s:'margin-left:10.5pt;text-indent:-10.5pt;mso-char-indent-count:-1.0;',t:'margin-left:31.5pt;mso-para-margin-left:3.0gd;'};
   return'<html><head><meta charset="utf-8"></head><body><!--StartFragment-->'+items().map(x=>`<p class="MsoNormal" style="${base}${st[x.k]}">${esc(x.t)||'&nbsp;'}</p>`).join('')+'<!--EndFragment--></body></html>'}
@@ -460,7 +464,9 @@ function docx(){
   const sty=(id,n,ppr,rpr='')=>`<w:style w:type="paragraph" w:customStyle="1" w:styleId="${id}"><w:name w:val="${n}"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
   // 表紙・人物表・末尾は本文と別セクション。番号は本文だけに付け、1から数える
   const sect=(ft,num='')=>`<w:sectPr><w:footerReference w:type="default" r:id="${ft}"/><w:type w:val="nextPage"/><w:pgSz w:w="${W}" w:h="${H}"${o.v?' w:orient="landscape"':''}/><w:pgMar w:top="${mar[0]}" w:right="${mar[1]}" w:bottom="${mar[2]}" w:left="${mar[3]}" w:header="600" w:footer="600" w:gutter="0"/>${num}${o.v?'<w:textDirection w:val="tbRl"/>':''}</w:sectPr>`;
-  const run=(t,rp='')=>t?`<w:r><w:rPr><w:rFonts w:hint="eastAsia"/>${rp}</w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`:'';
+  // 半角は字間も半分にして、2文字でちょうど1マスにする
+  const run=(t,rp='')=>rp?run1(t,rp):(t.match(/[\x20-\x7e\uff61-\uff9f]+|[^\x20-\x7e\uff61-\uff9f]+/g)||[]).map(x=>run1(x,cw(x[0])<1?`<w:spacing w:val="${Math.round(sp/2)}"/>`:'')).join('');
+  const run1=(t,rp='')=>t?`<w:r><w:rPr><w:rFonts w:hint="eastAsia"/>${rp}</w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`:'';
   const para=(inner,ppr='',sec='')=>`<w:p><w:pPr>${ppr}${sec}</w:pPr>${inner}</w:p>`, G='<w:pStyle w:val="Genko"/>';
   const depth=(o.v?W:H)-m2*2, free=(b,l,jc,ind='')=>`${G}<w:spacing w:before="${Math.max(0,Math.round(b))}" w:after="0" w:line="${l}" w:lineRule="exact"/>${ind}<w:jc w:val="${jc}"/>`, big=n=>`<w:spacing w:val="40"/><w:sz w:val="${n}"/><w:szCs w:val="${n}"/>`;
   const main=items(0),num='<w:pgNumType w:start="1"/>',cov=o.cov,tail=cov&&cur.author,ps=people(cur.cast);if(!main.length)main.push({k:'n',t:''});
@@ -476,13 +482,14 @@ function docx(){
   body+=main.map((x,i)=>para(run(x.t),`<w:pStyle w:val="${sid[x.k]||'Genko'}"/>`,tail&&i==main.length-1?sect('rId2',num):'')).join('');
   body+=tail?para('',free(0,240,'center'))+para(run(cur.author,big(28)),free(depth/2-240-350,700,'center'))+sect('rId3'):sect('rId2',num);
   const F={
-  '[Content_Types].xml':hd+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>',
+  '[Content_Types].xml':hd+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>',
   '_rels/.rels':hd+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-  'word/_rels/document.xml.rels':hd+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/></Relationships>',
+  'word/_rels/document.xml.rels':hd+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>',
   'word/footer1.xml':hd+`<w:ftr ${ns}><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`,
   'word/styles.xml':hd+`<w:styles ${ns}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="ＭＳ 明朝" w:hAnsi="ＭＳ 明朝" w:eastAsia="ＭＳ 明朝" w:hint="eastAsia"/><w:sz w:val="${half}"/><w:szCs w:val="${half}"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>`
    +`<w:style w:type="paragraph" w:customStyle="1" w:styleId="Genko"><w:name w:val="原稿"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:widowControl w:val="0"/><w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${lp}" w:lineRule="exact"/></w:pPr><w:rPr><w:spacing w:val="${sp}"/></w:rPr></w:style>`
    +[['h',`<w:ind w:left="${pitch}" w:hanging="${pitch}"/>`],['s',`<w:ind w:left="${pitch}" w:hanging="${pitch}"/>`],['t',`<w:ind w:left="${pitch*3}"/>`]].map(([k,p])=>sty(sid[k],LABEL[k],p).replace('"Normal"','"Genko"')).join('')+'</w:styles>',
+  'word/settings.xml':hd+`<w:settings ${ns}><w:characterSpacingControl w:val="doNotCompress"/><w:noLineBreaksAfter w:lang="ja-JP" w:val="${X(NOTAIL)}"/><w:noLineBreaksBefore w:lang="ja-JP" w:val="${X(NOHEAD)}"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat><w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/></w:settings>`,
   'word/footer2.xml':hd+`<w:ftr ${ns}><w:p/></w:ftr>`,
   'word/document.xml':hd+`<w:document ${ns}><w:body>${body}</w:body></w:document>`};
   return zip(F)}
@@ -499,15 +506,15 @@ $('bDocx').onclick=async()=>{if(!dl)return out('この画面ではファイル�
 
 /* ---------- 設定・作品 ---------- */
 const num=(v,a,b,d)=>{v=Math.round(+v);return v?Math.min(b,Math.max(a,v)):d};
-function setOpt(){cur.opt={n:num($('oN').value,10,60,20),l:num($('oL').value,5,60,20),v:+$('oV').value,gap:+$('oGap').checked,head:+$('oHead').checked,cov:+$('oCov').checked};last=ser(bs);touch();stats();if(view=='paper')paper()}
-for(const i of['oN','oL','oV','oGap','oHead','oCov'])$(i).onchange=setOpt;
+function setOpt(){cur.opt={n:num($('oN').value,10,60,20),l:num($('oL').value,5,60,20),v:+$('oV').value,head:+$('oHead').checked,cov:+$('oCov').checked};last=ser(bs);touch();stats();if(view=='paper')paper()}
+for(const i of['oN','oL','oV','oHead','oCov'])$(i).onchange=setOpt;
 $('oAuthor').oninput=()=>{cur.author=$('oAuthor').value;ls.set('sn:author',cur.author);touch()};
 $('oTheme').oninput=()=>{cur.theme=$('oTheme').value;touch()};
 $('dOut').addEventListener('close',()=>view=='paper'&&paper());
 $('title').oninput=()=>{cur.title=$('title').value;touch()};
 $('title').onkeydown=e=>{if(e.key=='Enter'&&!e.isComposing){e.preventDefault();on(0)}};
 $('bOut').onclick=()=>{off();fields();out('Wordに貼って字下げが消えたら、貼り付けオプションで「元の書式を保持」を選んでください。');$('dOut').showModal()};
-function fields(){const o=cur.opt;$('oN').value=o.n;$('oL').value=o.l;$('oV').value=o.v;$('oGap').checked=!!o.gap;$('oHead').checked=!!o.head;$('oCov').checked=!!o.cov;$('oAuthor').value=cur.author||'';$('oTheme').value=cur.theme||''}
+function fields(){const o=cur.opt;$('oN').value=o.n;$('oL').value=o.l;$('oV').value=o.v;$('oHead').checked=!!o.head;$('oCov').checked=!!o.cov;$('oAuthor').value=cur.author||'';$('oTheme').value=cur.theme||''}
 function open(w){off();if($('dPpl').open)$('dPpl').close();cur=w;cur.opt={...OPT,...w.opt};bs=des(w.body);last=ser(bs);past=[];fut=[];$('title').value=w.title;$('ver').textContent=w.note||'';fields();ls.set('sn:last',w.id);render();if(innerWidth>=900||view=='scenes')scenes();if(view=='paper')paper()}
 let sure='';
 function wl(){const a=Object.values(works).sort((x,y)=>y.at-x.at);
