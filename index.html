@@ -149,7 +149,7 @@ input[type=checkbox]{flex:none;width:22px;height:22px;accent-color:var(--acc)}
 </style>
 <dialog id="dWorks" aria-label="作品"><h2>作品</h2><p>「複製」を押すと、いまの原稿を控えとして残せます。控えの名前は書き換えられます。</p><div id="wlist"></div>
 <div class="col" style="margin-top:14px"><button class="main" id="bNew">新しい作品を書く</button><button id="bImp">書いてある原稿を貼りつけて取り込む</button></div>
-<h3>別の端末へ移す・控えを取る</h3><div class="row"><button id="bBack">全作品をファイルに保存</button><button id="bRest">ファイルを読み込む</button></div><input type="file" id="fRest" accept=".json,application/json" hidden><p id="backMsg" role="status"></p>
+<h3>別の端末へ移す・控えを取る</h3><div class="col"><button id="bBack">全作品をファイルに保存</button><button id="bRest">ファイルを読み込む</button></div><input type="file" id="fRest" accept=".json,application/json" hidden><p id="backMsg" role="status"></p>
 <div class="col"><button data-close>閉じる</button></div></dialog>
 
 <dialog id="dImp" aria-label="原稿の取り込み"><h2>原稿の取り込み</h2><p>Wordなどからコピーした本文を貼りつけてください。◯・「」・字下げを見て、柱・セリフ・ト書きに分けます。</p><textarea id="impText" aria-label="取り込む本文" style="min-height:200px"></textarea><div class="row" style="margin-top:10px"><button data-close>やめる</button><button class="main" id="bImpGo">新しい作品にする</button></div></dialog>
