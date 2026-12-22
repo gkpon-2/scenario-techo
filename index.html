@@ -150,7 +150,7 @@ input[type=checkbox]{flex:none;width:22px;height:22px;accent-color:var(--acc)}
 </style>
 <dialog id="dWorks" aria-label="作品"><h2>作品</h2><p>「複製」を押すと、いまの原稿を控えとして残せます。控えの名前は書き換えられます。</p><div id="wlist"></div>
 <div class="col" style="margin-top:14px"><button class="main" id="bNew">新しい作品を書く</button><button id="bImp">書いてある原稿を貼りつけて取り込む</button></div>
-<h3>別の端末へ移す・控えを取る</h3><div class="col"><button id="bBack">全作品をファイルに保存</button><button id="bRest">ファイルを読み込む</button></div><input type="file" id="fRest" accept=".json,application/json" hidden><p id="backMsg" role="status"></p>
+<h3>別の端末へ移す・控えを取る</h3><div class="col"><button id="bBack">全作品をファイルに保存</button><button id="bRest">ファイルを読み込む（.docx・.json）</button></div><input type="file" id="fRest" accept=".json,.docx,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden><p id="backMsg" role="status"></p>
 <div class="col"><button data-close>閉じる</button></div></dialog>
 
 <dialog id="dImp" aria-label="原稿の取り込み"><h2>原稿の取り込み</h2><p>Wordなどからコピーした本文を貼りつけてください。◯・「」・字下げを見て、柱・セリフ・ト書きに分けます。</p><textarea id="impText" aria-label="取り込む本文" style="min-height:200px"></textarea><div class="row" style="margin-top:10px"><button data-close>やめる</button><button class="main" id="bImpGo">新しい作品にする</button></div></dialog>
@@ -532,6 +532,47 @@ $('bImpGo').onclick=()=>{const t=$('impText').value;if(!t.trim())return;const n=
 document.addEventListener('click',e=>{if(e.target.matches('[data-close]')||(e.target.nodeName=='DIALOG'&&e.target.matches(':modal')))e.target.closest('dialog').close()});
 let tt;function toast(m){$('toast').textContent=m;$('toast').hidden=false;clearTimeout(tt);tt=setTimeout(()=>$('toast').hidden=true,2600)}
 
+/* ---------- Word (.docx) の読み込み ---------- */
+async function unzip(buf,want){ // zipから必要なファイルだけ取り出す
+  const v=new DataView(buf),out={},dec=new TextDecoder;let e=buf.byteLength-22;while(e>=0&&v.getUint32(e,true)!=0x06054b50)e--;if(e<0)throw 0;
+  let p=v.getUint32(e+16,true);
+  for(let n=v.getUint16(e+10,true);n--;){
+    const how=v.getUint16(p+10,true),size=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),at=v.getUint32(p+42,true),name=dec.decode(new Uint8Array(buf,p+46,nl));
+    if(want.includes(name)){const d=new Uint8Array(buf,at+30+v.getUint16(at+26,true)+v.getUint16(at+28,true),size);
+      out[name]=how?await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text():dec.decode(d)}
+    p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true)}
+  return out}
+async function readDocx(f){
+  const z=await unzip(await f.arrayBuffer(),['word/document.xml','word/styles.xml']),xml=s=>new DOMParser().parseFromString(s,'application/xml'),D=xml(z['word/document.xml']),S=z['word/styles.xml']?xml(z['word/styles.xml']):null;
+  const kid=(e,n)=>e&&[...e.children].find(c=>c.localName==n),at=(e,n)=>{for(const a of e?.attributes||[])if(a.localName==n)return a.value},SKIP=['rt','moveFrom','del','txbxContent','Fallback','instrText'];
+  const text=e=>[...e.children].map(c=>c.localName=='t'?c.textContent:c.localName=='tab'&&e.localName=='r'?'\t':c.localName=='br'&&at(c,'type')!='page'?'\n':SKIP.includes(c.localName)||c.localName=='pPr'?'':text(c)).join('');
+  const sty={};for(const s of S?.documentElement.children||[])if(s.localName=='style')sty[at(s,'styleId')]={name:at(kid(s,'name'),'val'),p:kid(s,'pPr')};
+  const body=kid(D.documentElement,'body'),K={'柱':'h','セリフ':'s','ト書き':'t'},secs=[[]];let last=null;
+  const visit=e=>{for(const c of e.children)if(c.localName=='p'){
+      const pr=kid(c,'pPr'),st=sty[at(kid(pr,'pStyle'),'val')],ind=kid(pr,'ind')||kid(st?.p,'ind'),num=n=>+at(ind,n)||0,ch=n=>num(n+'Chars')/100;
+      const first=Math.max(0,Math.round(ch('left')||ch('start')||(num('left')||num('start'))/210)-Math.round(ch('hanging')||num('hanging')/210)+Math.round(ch('firstLine')||num('firstLine')/210));
+      secs.at(-1).push({k:K[st?.name],t:text(c),first});const sp=kid(pr,'sectPr');if(sp){last=sp;secs.push([])}
+    }else if(['tbl','tr','tc','sdt','sdtContent','ins','moveTo','customXml'].includes(c.localName))visit(c);else if(c.localName=='sectPr')last=c};
+  visit(body);
+  const w=blank();w.title=f.name.replace(/\.docx$/i,'');w.note='Wordから読み込み';w.author='';w.opt.v=/^(tbRl|tb)/.test(at(kid(last,'textDirection'),'val')||'')?1:0;
+  const flat=secs.flat(),mine=flat.some(p=>p.k);let bl;
+  const T=s=>s.replace(/[\t\n]/g,'').replace(/[\s　]+$/,'');
+  if(!mine)bl=parse(flat.map(p=>p.t.split('\n').map((l,i)=>(i?'':'　'.repeat(/^[\s　]/.test(l)?0:p.first))+l).join('\n')).join('\n'));
+  else{ // シナリオ手帖で作ったファイル: 表紙→人物表→本文→末尾
+    const has=secs.map(s=>s.some(p=>p.k)),a=has.indexOf(true),z=has.lastIndexOf(true),pre=secs.slice(0,a);
+    if(pre.length){const c=pre[0].map(p=>T(p.t).trim()),m=c.length==3?c:['','',...c.filter(Boolean)].slice(-3);[w.theme,w.title,w.author]=[m[0],m[1]||w.title,m[2]]}
+    const say=[...new Set(flat.filter(p=>p.k=='s').map(p=>speaker(p.t)).filter(Boolean))];
+    w.cast=packP(pre.slice(1).flat().filter(p=>p.t.trim()&&!/^人[\s　]*物(表)?$/.test(p.t.trim())).map(p=>{const [l,...r]=p.t.trim().split('\t'),m=/^(.*?)(?:[（(]([^）)]*)[）)])?$/.exec(l.trim()),name=m[1].trim(),n=say.filter(x=>name.includes(x)).sort((x,y)=>name.endsWith(y)-name.endsWith(x)||y.length-x.length)[0];
+      return{name,call:n||'',age:m[2]||'',desc:r.join(' ')}}));
+    if(!w.author)w.author=T(secs.slice(z+1).flat().map(p=>p.t).join('')).trim();
+    bl=[];for(const p of secs.slice(a,z+1).flat())for(const l of p.t.split('\n')){const t=T(l),q=t.trim();
+      if(!q)bl.push({k:'t',t:''});else if(/^[◯○〇]/.test(q))bl.push({k:'h',t:q.slice(1).trim()});else if(p.k&&p.k!='h')bl.push({k:p.k,t:q});else bl.push(...parse(l))}
+    const base=Object.values(sty).find(s=>s.name=='原稿'),pt=+at(kid(Object.values(sty).find(s=>s.name=='柱')?.p,'ind'),'left'),lp=+at(kid(base?.p,'spacing'),'line'),pg=kid(last,'pgSz'),mg=kid(last,'pgMar'),g=n=>+at(mg,n)||0;
+    if(pt&&lp&&pg){const H=+at(pg,'h')-g('top')-g('bottom'),W=+at(pg,'w')-g('left')-g('right');w.opt.n=num((w.opt.v?H:W)/pt-.4,10,60,20);w.opt.l=num((w.opt.v?W:H)/lp-.3,5,60,20)}
+  }
+  bl=bl.filter((b,i)=>{if(b.t||b.k=='h')return true;let j=i;while(j<bl.length&&!bl[j].t&&bl[j].k!='h')j++;return j<bl.length&&bl[j].k!='h'}); // 柱の前と末尾の空行は自動で付くので外す
+  if(!bl.some(b=>b.t))throw 0;w.body=ser(bl);w.at=Date.now();w.dirty=true;w.ver=1;return[w,bl.length]}
+
 /* ---------- 全作品のファイル保存・読み込み ---------- */
 const backMsg=m=>$('backMsg').textContent=m, stamp=d=>{const p=n=>String(n).padStart(2,'0');return`${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`};
 $('bBack').onclick=async()=>{const a=Object.values(works);if(!a.length)return backMsg('まだ作品がありません。');if(!dl)return backMsg('この画面ではファイルを保存できません。');
@@ -539,7 +580,10 @@ $('bBack').onclick=async()=>{const a=Object.values(works);if(!a.length)return ba
   try{await dl.save({filename:`シナリオ手帖-${stamp(new Date())}.json`,data});backMsg(`${a.length}作品を保存しました。`)}catch(e){backMsg(e?.code=='declined'?'保存をやめました。':'保存できませんでした。')}};
 $('bRest').onclick=()=>$('fRest').click();
 // 同じ作品があれば新しい方を本体にし、もう一方は控えとして残す
-$('fRest').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let d;try{d=JSON.parse(await f.text())}catch{}
+$('fRest').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let d;
+  if(/\.docx$/i.test(f.name)){backMsg('読み込んでいます…');try{const [w,n]=await readDocx(f);works[w.id]=w;open(w);show('write');store();push();$('dWorks').close();toast(`「${w.title}」を読み込みました（${n}段落）`)}catch(x){backMsg('このWordファイルは読み込めませんでした。本文をコピーして「書いてある原稿を貼りつけて取り込む」を使ってください。')}return}
+  if(/\.doc$/i.test(f.name))return backMsg('古い形式（.doc）は読めません。Wordで.docxに保存し直してください。');
+  try{d=JSON.parse(await f.text())}catch{}
   if(d?.app!='scenario-techo'||!Array.isArray(d.works))return backMsg('シナリオ手帖で保存したファイルではないようです。');
   let add=0,upd=0,same=0;const keepOld=(w,t)=>{const c={...w,id:uid(),base:'',dirty:true,ver:1,note:(w.note?w.note+'・':'')+t};works[c.id]=c};
   const eq=(a,b)=>['title','cast','author','theme','body'].every(k=>(a[k]||'')===(b[k]||''));
